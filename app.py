@@ -134,13 +134,19 @@ with st.sidebar:
         texts = []
         names = []
         for f in uploaded_files:
-            reader = PdfReader(f)
-            content = "\n".join(page.extract_text() or "" for page in reader.pages)
-            texts.append(f"--- MANUAL: {f.name} ---\n{content[:15000]}")
-            names.append(f.name)
+            try:
+                reader = PdfReader(f)
+                if reader.is_encrypted:
+                    reader.decrypt("")  # tenta abrir PDFs com trava apenas de edição
+                content = "\n".join(page.extract_text() or "" for page in reader.pages)
+                texts.append(f"--- MANUAL: {f.name} ---\n{content[:15000]}")
+                names.append(f.name)
+            except Exception as e:
+                st.error(f"Não foi possível ler '{f.name}': {e}")
         st.session_state.pdf_context = "\n\n".join(texts)
         st.session_state.pdf_names = names
-        st.caption(f"Carregados: {', '.join(names)}")
+        if names:
+            st.caption(f"Carregados: {', '.join(names)}")
 
     if st.button("Limpar Chat"):
         st.session_state.messages = []
