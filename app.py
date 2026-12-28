@@ -45,22 +45,29 @@ if "knowledge_base" not in st.session_state:
     ]
 
 # --- Roteador com Fallback ---
-def call_router(messages: list, gemini_key: str, groq_key: str, mode: str):
+def call_router(
+    messages: list,
+    gemini_key: str,
+    groq_key: str,
+    mode: str,
+    gemini_model: str,
+    groq_model: str,
+):
     providers = []
     if mode == "Automático (Gemini → Groq)":
         if gemini_key:
-            providers.append(("Gemini", "gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/openai/", gemini_key))
+            providers.append(("Gemini", gemini_model, "https://generativelanguage.googleapis.com/v1beta/openai/", gemini_key))
         if groq_key:
-            providers.append(("Groq", "llama-3.3-70b-versatile", "https://api.groq.com/openai/v1", groq_key))
+            providers.append(("Groq", groq_model, "https://api.groq.com/openai/v1", groq_key))
     elif mode == "Apenas Gemini" and gemini_key:
-        providers.append(("Gemini", "gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/openai/", gemini_key))
+        providers.append(("Gemini", gemini_model, "https://generativelanguage.googleapis.com/v1beta/openai/", gemini_key))
     elif mode == "Apenas Groq" and groq_key:
-        providers.append(("Groq", "llama-3.3-70b-versatile", "https://api.groq.com/openai/v1", groq_key))
+        providers.append(("Groq", groq_model, "https://api.groq.com/openai/v1", groq_key))
 
     if not providers:
         raise ValueError("Nenhuma chave de API configurada para o modo selecionado.")
 
-    last_error = None
+    errors = []
     for idx, (name, model, base_url, api_key) in enumerate(providers):
         start = time.time()
         try:
@@ -87,18 +94,18 @@ def call_router(messages: list, gemini_key: str, groq_key: str, mode: str):
             })
             return resp.choices[0].message.content, name, model, status, elapsed
         except Exception as e:
-            last_error = f"{name}: {e}"
+            errors.append(f"**{name} ({model})**: {e}")
             st.session_state.logs.insert(0, {
                 "Hora": datetime.now().strftime("%H:%M:%S"),
                 "Provedor": name,
                 "Modelo": model,
-                "Status": "Erro (Tentando próximo)",
+                "Status": "Erro",
                 "Tokens Entrada": 0,
                 "Tokens Saída": 0,
                 "Latência (s)": round(time.time() - start, 2),
             })
 
-    raise RuntimeError(f"Todos os provedores falharam. Último erro: {last_error}")
+    raise RuntimeError("Todos os provedores falharam:\n\n" + "\n\n".join(errors))
 
 # --- Barra Lateral ---
 with st.sidebar:
@@ -122,6 +129,16 @@ with st.sidebar:
         ["Automático (Gemini → Groq)", "Apenas Gemini", "Apenas Groq"],
     )
 
+    gemini_model = st.selectbox(
+        "Modelo Gemini",
+        ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"],
+    )
+
+    groq_model = st.selectbox(
+        "Modelo Groq (Fallback)",
+        ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+    )
+
     st.divider()
     st.subheader("📄 Manuais Públicos (PDF)")
     uploaded_files = st.file_uploader(
@@ -137,7 +154,7 @@ with st.sidebar:
             try:
                 reader = PdfReader(f)
                 if reader.is_encrypted:
-                    reader.decrypt("")  # tenta abrir PDFs com trava apenas de edição
+                    reader.decrypt("")
                 content = "\n".join(page.extract_text() or "" for page in reader.pages)
                 texts.append(f"--- MANUAL: {f.name} ---\n{content[:15000]}")
                 names.append(f.name)
@@ -174,7 +191,6 @@ with tab_chat:
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        # Monta contexto com Histórico + PDFs
         kb_text = "\n".join(
             f"- Equipamento: {c['equipamento']} | Sintoma: {c['sintoma']} | Causa Raiz: {c['causa_raiz']} | Solução: {c['solucao']}"
             for c in st.session_state.knowledge_base
@@ -191,7 +207,12 @@ with tab_chat:
             with st.spinner("Consultando roteador de IA..."):
                 try:
                     reply, prov, model, status, elapsed = call_router(
-                        api_messages, gemini_key, groq_key, router_mode
+                        api_messages,
+                        gemini_key,
+                        groq_key,
+                        router_mode,
+                        gemini_model,
+                        groq_model,
                     )
                     meta = f"Roteado via **{prov}** (`{model}`) • Status: **{status}** • {elapsed}s"
                     st.markdown(reply)
@@ -200,7 +221,7 @@ with tab_chat:
                 except Exception as e:
                     st.error(f"Erro na requisição: {e}")
 
-# ABA 2: BASE DE CASOS RESOLVIDOS (APRENDIZADO CONTÍNUO)
+# ABA 2: BASE DE CASOS RESOLVIDOS
 with tab_base:
     st.subheader("Registrar Novo Caso Resolvido")
     st.caption("Casos salvos aqui são usados imediatamente como referência nas próximas perguntas do chat.")
@@ -242,3 +263,4 @@ with tab_metrics:
         st.dataframe(logs_df, use_container_width=True)
     else:
         st.info("Envie uma mensagem no chat para visualizar as métricas do roteador.")
+        
